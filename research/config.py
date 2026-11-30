@@ -13,6 +13,7 @@ CodeFamily = Literal[
     "goppa_derived",
     "reed_solomon_binary",
     "ldpc",
+    "turbo",
 ]
 
 
@@ -409,6 +410,13 @@ class CodeResearchConfig:
                     "(16, 8), (32, 16), (64, 32); "
                     f"получено (n={self.n}, k={self.k})"
                 )
+        elif self.family == "turbo":
+            if self.k not in (8, 16, 32) or self.n != 2 * self.k:
+                raise ValueError(
+                    "Для turbo доступны только пресеты "
+                    "(16, 8), (32, 16), (64, 32); "
+                    f"получено (n={self.n}, k={self.k})"
+                )
         else:
             raise ValueError(
                 f"Неизвестное семейство кода: {self.family}"
@@ -429,9 +437,15 @@ class DecoderResearchConfig:
     run_hard_mld: bool = True
     run_soft_mld: bool = True
     run_chase: bool = True
+    run_turbo_iterative: bool = False
+    turbo_iterations: int = 6
 
     # Полный MLD имеет сложность 2^k.
     max_k_for_mld: int = 16
+
+    def __post_init__(self) -> None:
+        if self.turbo_iterations <= 0:
+            raise ValueError("turbo_iterations must be positive")
 
     def to_json_dict(self) -> dict[str, Any]:
         """Сериализует конфиг в JSON-совместимый словарь."""
@@ -525,6 +539,11 @@ class ResearchConfig:
             dec.run_chase,
         ]
         num_decoders = sum(bool(d) for d in decoders_enabled)
+        series_count = sum(
+            num_decoders
+            + int(dec.run_turbo_iterative and code.family == "turbo")
+            for code in self.codes
+        )
 
         for code in self.codes:
             chase_p = (
@@ -539,12 +558,14 @@ class ResearchConfig:
 
         return {
             "code_count": len(self.codes),
-            "decoder_count": num_decoders,
+            "decoder_count": (
+                num_decoders
+                + int(dec.run_turbo_iterative and any(c.family == "turbo" for c in self.codes))
+            ),
             "ebn0_point_count": len(self.ebn0_db_values),
             "message_count": self.message_count,
-            "total_series": len(self.codes) * num_decoders * len(self.ebn0_db_values),
-            "total_frames": len(self.codes) * num_decoders * len(self.ebn0_db_values)
-            * self.message_count,
+            "total_series": series_count * len(self.ebn0_db_values),
+            "total_frames": series_count * len(self.ebn0_db_values) * self.message_count,
             "chase_patterns_total": code_counts["chase_patterns"],
             "mld_codewords_total": code_counts["mld_codewords"],
         }

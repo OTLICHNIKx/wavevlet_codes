@@ -14,6 +14,7 @@ from goppa.presets import (
     GOPPA_64_32_DEG5_CODE,
 )
 from wavelet import WaveletCode
+from turbo import ShortTurboCode
 
 from research.config import CodeResearchConfig
 
@@ -25,6 +26,7 @@ ResearchCode = (
     | GoppaDerivedCode
     | ReedSolomonBinaryCode
     | LDPCCode
+    | ShortTurboCode
 )
 
 
@@ -329,6 +331,12 @@ def build_code_from_config(
                 f"LDPC-пресет {preset_name} ещё не заморожен "
                 "(см. research/find_ldpc_presets.py)."
             )
+
+    elif code_config.family == "turbo":
+        code = ShortTurboCode(
+            information_length=code_config.k,
+            name=code_config.name,
+        )
 
     else:
         raise ValueError(

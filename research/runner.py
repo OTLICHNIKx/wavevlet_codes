@@ -37,6 +37,7 @@ from research.decoder_wrappers import (
     hard_mld_decode_batch,
     soft_mld_decode_batch,
     syndrome_decode_batch,
+    turbo_iterative_decode_batch_wrapper,
 )
 from research.metrics import BatchMetrics, calculate_batch_metrics
 
@@ -212,6 +213,7 @@ def run_decoders_for_channel_output(
     code_config: CodeResearchConfig,
     decoder_config: DecoderResearchConfig,
     syndrome_tables: dict[int, SyndromeTable] | None = None,
+    received_llr: np.ndarray | None = None,
 ) -> list[DecoderBatchResult]:
     """
     Запускает все включённые декодеры для одного кода и одного Eb/N0.
@@ -310,6 +312,17 @@ def run_decoders_for_channel_output(
                     if syndrome_tables is None
                     else syndrome_tables.get(chase_inner_t)
                 ),
+            )
+        )
+
+    if decoder_config.run_turbo_iterative and code_config.family == "turbo":
+        if received_llr is None:
+            raise ValueError("received_llr is required for iterative Turbo decoding")
+        results.append(
+            turbo_iterative_decode_batch_wrapper(
+                received_llr=received_llr,
+                information_length=k,
+                iterations=decoder_config.turbo_iterations,
             )
         )
 
@@ -610,6 +623,7 @@ def run_code_research(
             decoder_config.run_hard_mld,
             decoder_config.run_soft_mld,
             decoder_config.run_chase,
+            decoder_config.run_turbo_iterative and code_config.family == "turbo",
         )
         if enabled
     )
@@ -754,6 +768,7 @@ def run_code_research(
             code_config=code_config,
             decoder_config=decoder_config,
             syndrome_tables=syndrome_tables,
+            received_llr=llr,
         )
 
         decoders_finished = 0
@@ -911,17 +926,16 @@ def run_research(
     print("Результаты:", config.results_dir)
 
     total_units = (
-        len(config.codes)
-        * len(config.ebn0_db_values)
+        len(config.ebn0_db_values)
         * sum(
-            1
-            for enabled in (
+            sum(bool(enabled) for enabled in (
                 config.decoders.run_syndrome,
                 config.decoders.run_hard_mld,
                 config.decoders.run_soft_mld,
                 config.decoders.run_chase,
-            )
-            if enabled
+            ))
+            + int(config.decoders.run_turbo_iterative and code.family == "turbo")
+            for code in config.codes
         )
     )
     completed_units = 0

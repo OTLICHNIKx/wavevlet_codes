@@ -11,6 +11,7 @@ from decode.syndrome_decoding import build_syndrome_table, syndrome_decode
 from decode.syndrome_decoding.gf2 import solve_gf2, to_binary_matrix
 from modulation.modulator import bpsk_modulate
 from wavelet.code import gf_rank
+from turbo import turbo_iterative_decode_batch
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,30 @@ class DecoderBatchResult:
     total_time_sec: float
     skipped: bool = False
     skip_reason: Optional[str] = None
+
+
+def turbo_iterative_decode_batch_wrapper(
+    received_llr: np.ndarray,
+    information_length: int,
+    iterations: int,
+) -> DecoderBatchResult:
+    """Adapter from the Turbo Log-MAP decoder to research result format."""
+    received_llr = np.asarray(received_llr, dtype=float)
+    if received_llr.ndim != 2 or received_llr.shape[1] != 2 * information_length:
+        raise ValueError("received_llr must have shape (message_count, 2*K)")
+    messages, words, elapsed = turbo_iterative_decode_batch(
+        received_llr,
+        information_length,
+        iterations,
+    )
+    return DecoderBatchResult(
+        decoder_name="turbo_iterative",
+        decoded_messages=messages,
+        decoded_codewords=words,
+        success_flags=np.ones(messages.shape[0], dtype=bool),
+        ambiguous_flags=np.zeros(messages.shape[0], dtype=bool),
+        total_time_sec=elapsed,
+    )
 
 
 def _empty_decoded_messages(message_count: int, k: int) -> np.ndarray:
