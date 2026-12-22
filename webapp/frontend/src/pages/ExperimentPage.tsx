@@ -4,7 +4,7 @@ import type { Data, Layout } from "plotly.js";
 
 import { api } from "../api";
 import { normalizePlotly, PlotlyChart } from "../PlotlyChart";
-import type { Experiment } from "../types";
+import type { Experiment, PlotSeries, ResultSchema } from "../types";
 
 const METRIC_LABELS: Record<string, string> = {
   frame_error_rate: "FER",
@@ -31,11 +31,21 @@ const SOURCE_LABELS: Record<string, string> = {
   imported_package: "Импортирован (package)",
 };
 
+const CHANNEL_LABELS: Record<string, string> = {
+  awgn: "AWGN",
+  rayleigh: "Rayleigh",
+  rayleigh_awgn: "Rayleigh + AWGN",
+  sinusoidal: "Sinusoidal",
+};
+
+const channelLabel = (name: string) => CHANNEL_LABELS[name] ?? name;
+
 const decoderLabel = (name: string) => ({
   syndrome: "Syndrome",
   chase: "Chase",
   hard_mld: "Hard MLD",
   soft_mld: "Soft MLD",
+  turbo_iterative: "Log-MAP",
 }[name] || name);
 
 const codeLabel = (name: string) => {
@@ -44,7 +54,10 @@ const codeLabel = (name: string) => {
   if (name.startsWith("wavelet")) return `Wavelet${size}`;
   if (name.startsWith("bch_derived")) return `BCH-derived${size}`;
   if (name.startsWith("bch")) return `BCH${size}`;
+  if (name.startsWith("goppa_derived")) return `Goppa-derived${size}`;
+  if (name.startsWith("ldpc")) return `LDPC${size}`;
   if (name.startsWith("reed_solomon_binary")) return `Generalized Reed–Solomon (binary)${size}`;
+  if (name.startsWith("turbo")) return `Turbo${size}`;
   return name;
 };
 
@@ -52,21 +65,18 @@ export function ExperimentPage() {
   const { id = "" } = useParams();
   const plotRef = useRef<{ el: HTMLElement } | null>(null);
   const logRef = useRef<HTMLPreElement | null>(null);
+  const activePlot = useRef<AbortController | null>(null);
   const [experiment, setExperiment] = useState<Experiment | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
-  const [schema, setSchema] = useState<{
-    numeric_metrics: string[];
-    codes: string[];
-    decoders: string[];
-  } | null>(null);
-  const [series, setSeries] = useState<
-    Array<{ name: string; x: number[]; y: number[] }>
-  >([]);
+  const [schema, setSchema] = useState<ResultSchema | null>(null);
+  const [series, setSeries] = useState<PlotSeries[]>([]);
   const [metric, setMetric] = useState("frame_error_rate");
   const [selectedCodes, setSelectedCodes] = useState<string[]>([]);
   const [selectedDecoders, setSelectedDecoders] = useState<string[]>([]);
+  const [selectedChannel, setSelectedChannel] = useState("");
   const [plotType, setPlotType] = useState<"line" | "scatter" | "bar">("line");
   const [graphShown, setGraphShown] = useState(false);
+  const [plotLoading, setPlotLoading] = useState(false);
   const [plotError, setPlotError] = useState("");
   const [logScale, setLogScale] = useState(true);
   const [zeroMode, setZeroMode] = useState("floor");
@@ -75,6 +85,10 @@ export function ExperimentPage() {
   const [actionMessage, setActionMessage] = useState("");
 
   useEffect(() => {
+    setGraphShown(false);
+    setPlotLoading(false);
+    setPlotError("");
+    setSchema(null);
     api.experiment(id).then(experimentData => {
       setExperiment(experimentData);
       if (experimentData.source !== "local") {
@@ -82,6 +96,7 @@ export function ExperimentPage() {
       }
     });
     api.logs(id).then(data => setLogs(data.lines));
+    return () => activePlot.current?.abort();
   }, [id]);
 
   useEffect(() => {
@@ -105,32 +120,58 @@ export function ExperimentPage() {
   }, [id]);
 
   useEffect(() => {
-    if (experiment?.status !== "completed") return;
+    if (experiment?.id !== id || experiment.status !== "completed") return;
+    let active = true;
     api.resultSchema(id).then(result => {
+      if (!active) return;
       setSchema(result);
       setSelectedCodes(result.codes);
       setSelectedDecoders(result.decoders);
+      setSelectedChannel(result.channels[0] ?? "");
     });
-    api.resultData(id).then(data => setRows(data.rows));
+    api.resultData(id).then(data => { if (active) setRows(data.rows); });
     setTab(current => current === "process" ? "plots" : current);
-  }, [experiment?.status, id]);
+    return () => { active = false; };
+  }, [experiment?.id, experiment?.status, id]);
 
-  const showGraph = () => {
-    if (!schema || !schema.numeric_metrics.includes(metric)) return;
+  const plotPayload = (channel: string) => ({
+    experiment_ids: [id],
+    codes: selectedCodes,
+    decoders: selectedDecoders,
+    channel: channel || undefined,
+    metrics: [metric],
+    zero_mode: zeroMode,
+  });
+
+  const showGraph = (channel: string) => {
+    if (!schema?.numeric_metrics.includes(metric) || !selectedCodes.length || !selectedDecoders.length) return;
+    activePlot.current?.abort();
+    const request = new AbortController();
+    activePlot.current = request;
     setPlotError("");
-    api.plot({
-      experiment_ids: [id],
-      codes: selectedCodes,
-      decoders: selectedDecoders,
-      metrics: [metric],
-      zero_mode: zeroMode,
-    }).then(data => {
+    setGraphShown(false);
+    setPlotLoading(true);
+    api.plot(plotPayload(channel), request.signal).then(data => {
+      if (request.signal.aborted) return;
       setSeries(data.series);
       setGraphShown(true);
     }).catch((error: Error) => {
-      setGraphShown(false);
-      setPlotError(error.message);
+      if (!request.signal.aborted) setPlotError(error.message);
+    }).finally(() => {
+      if (!request.signal.aborted) setPlotLoading(false);
     });
+  };
+
+  const changeChannel = (channel: string) => {
+    setSelectedChannel(channel);
+    if ((graphShown || plotLoading) && selectedCodes.length && selectedDecoders.length) {
+      showGraph(channel);
+    } else {
+      activePlot.current?.abort();
+      setGraphShown(false);
+      setPlotLoading(false);
+      setPlotError("");
+    }
   };
 
   const progress = useMemo(() => {
@@ -141,16 +182,15 @@ export function ExperimentPage() {
   }, [experiment]);
 
   const plotData = useMemo<Data[]>(() => series.map(item => {
-    const parts = item.name.split(" / ");
-    const code = parts.length >= 4 ? parts.at(-3) || item.name : item.name;
-    const decoder = parts.length >= 4 ? parts.at(-2) || "" : "";
+    const labels = [codeLabel(item.code), decoderLabel(item.decoder)];
+    if (item.channel) labels.push(channelLabel(item.channel));
     return {
       x: item.x,
       y: item.y,
       type: plotType === "bar" ? "bar" : "scatter",
       mode: plotType === "line" ? "lines+markers" : "markers",
-      name: `${codeLabel(code)} · ${decoderLabel(decoder)}`,
-      hovertemplate: `%{x:.2f} dB<br>%{y:.4g}<extra>${codeLabel(code)} · ${decoderLabel(decoder)}</extra>`,
+      name: labels.join(" · "),
+      hovertemplate: "%{x:.2f} dB<br>%{y:.4g}<extra>%{fullData.name}</extra>",
     };
   }), [series, plotType]);
 
@@ -192,14 +232,7 @@ export function ExperimentPage() {
     fetch("/api/plots/export", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        experiment_ids: [id],
-        codes: selectedCodes,
-        decoders: selectedDecoders,
-        metrics: [metric],
-        zero_mode: zeroMode,
-        format,
-      }),
+      body: JSON.stringify({ ...plotPayload(selectedChannel), format }),
     })
       .then(response => response.blob())
       .then(blob => {
@@ -341,7 +374,18 @@ export function ExperimentPage() {
       {tab === "plots" && (
         <div className="plot-stack">
           <div className="panel plot-config-compact">
-            <div className="plot-main-controls">
+            <div className={`plot-main-controls${schema?.channels.length ? " with-channel" : ""}`}>
+              {!!schema?.channels.length && (
+                <label>
+                  Канал
+                  <select value={selectedChannel} onChange={event => changeChannel(event.target.value)}>
+                    {schema.channels.map(channel => (
+                      <option key={channel} value={channel}>{channelLabel(channel)}</option>
+                    ))}
+                    <option value="">Все каналы</option>
+                  </select>
+                </label>
+              )}
               <label>
                 Показатель
                 <select value={metric} onChange={event => setMetric(event.target.value)}>
@@ -373,7 +417,7 @@ export function ExperimentPage() {
                   <option value="epsilon">Заменить на epsilon</option>
                 </select>
               </label>
-              <button className="button primary show-plot" disabled={!selectedCodes.length || !selectedDecoders.length} onClick={showGraph}>
+              <button className="button primary show-plot" disabled={!selectedCodes.length || !selectedDecoders.length || plotLoading} onClick={() => showGraph(selectedChannel)}>
                 Показать график
               </button>
             </div>
@@ -412,7 +456,7 @@ export function ExperimentPage() {
             <div className="chart-export">
               <div>
                 <strong className="chart-heading">{metricLabel(metric)} от Eb/N0</strong>
-                <span className="muted">{graphShown ? `${series.length} серий` : "Выберите серии и нажмите «Показать график»"}</span>
+                <span className="muted">{graphShown ? `${series.length} серий` : plotLoading ? "Загрузка графика…" : "Выберите серии и нажмите «Показать график»"}</span>
               </div>
               {graphShown && <div><button className="button" onClick={() => exportImage("png")}>PNG</button><button className="button" onClick={() => exportImage("svg")}>SVG</button><button className="button" onClick={() => exportDataset("csv")}>CSV</button><button className="button" onClick={() => exportDataset("json")}>JSON</button></div>}
             </div>

@@ -17,7 +17,7 @@ router = APIRouter(prefix="/api/plots", tags=["plots"])
 
 @router.post("/preview")
 def preview(request: PlotPreviewRequest) -> dict[str, Any]:
-    grouped: dict[tuple[str, str, str, str], list[dict[str, Any]]] = defaultdict(list)
+    grouped: dict[tuple[str, str, str, str, str], list[dict[str, Any]]] = defaultdict(list)
 
     for experiment_id in request.experiment_ids:
         experiment = manager.get(experiment_id)
@@ -29,6 +29,9 @@ def preview(request: PlotPreviewRequest) -> dict[str, Any]:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
         for row in rows:
+            channel = row.get("channel") or ""
+            if request.channel and channel != request.channel:
+                continue
             if request.codes and row.get("code_name") not in request.codes:
                 continue
             if request.decoders and row.get("decoder") not in request.decoders:
@@ -44,16 +47,20 @@ def preview(request: PlotPreviewRequest) -> dict[str, Any]:
                 value = zero_adjusted_value(row, metric, request.zero_mode, request.epsilon)
                 if value is None:
                     continue
-                key = (experiment.name, str(row["code_name"]), str(row["decoder"]), metric)
+                key = (experiment.name, channel, str(row["code_name"]), str(row["decoder"]), metric)
                 grouped[key].append({"x": float(ebn0), "y": value})
 
     series = []
-    for (experiment_name, code, decoder, metric), points in sorted(grouped.items()):
+    for (experiment_name, channel, code, decoder, metric), points in sorted(grouped.items()):
         points.sort(key=lambda item: item["x"])
+        name_parts = [experiment_name, code, decoder, metric]
+        if channel:
+            name_parts.insert(1, channel)
         series.append(
             {
-                "name": f"{experiment_name} / {code} / {decoder} / {metric}",
+                "name": " / ".join(name_parts),
                 "experiment_name": experiment_name,
+                "channel": channel or None,
                 "code": code,
                 "decoder": decoder,
                 "metric": metric,
@@ -82,17 +89,13 @@ def export(request: PlotExportRequest) -> Response:
             ),
         )
     output = io.StringIO()
+    include_channel = bool(request.channel) or any(series["channel"] for series in dataset["series"])
+    fieldnames = ["series", "experiment_name", "code", "decoder", "metric", "ebn0_db", "value"]
+    if include_channel:
+        fieldnames.insert(2, "channel")
     writer = csv.DictWriter(
         output,
-        fieldnames=[
-            "series",
-            "experiment_name",
-            "code",
-            "decoder",
-            "metric",
-            "ebn0_db",
-            "value",
-        ],
+        fieldnames=fieldnames,
     )
     writer.writeheader()
     for series in dataset["series"]:
@@ -101,6 +104,7 @@ def export(request: PlotExportRequest) -> Response:
                 {
                     "series": series["name"],
                     "experiment_name": series["experiment_name"],
+                    **({"channel": series["channel"]} if include_channel else {}),
                     "code": series["code"],
                     "decoder": series["decoder"],
                     "metric": series["metric"],

@@ -91,7 +91,7 @@ def parse_and_validate_csv(raw_bytes: bytes) -> CsvImportResult:
 
     rows = [
         {
-            key: convert_csv_value(value)
+            key: convert_csv_value(value, key)
             for key, value in row.items()
             if key is not None and value is not None
         }
@@ -170,7 +170,7 @@ def _validate_schema(fieldnames: list[str]) -> list[str]:
 
 def _validate_semantics(rows: list[dict[str, Any]]) -> list[str]:
     errors: list[str] = []
-    group_message_count: dict[tuple[Any, Any], Any] = {}
+    group_message_count: dict[tuple[Any, Any, Any], Any] = {}
 
     for index, row in enumerate(rows, start=1):
         n = row.get("n")
@@ -244,7 +244,7 @@ def _validate_semantics(rows: list[dict[str, Any]]) -> list[str]:
                         f"bit_errors/total_bits={expected_ber:.6g}"
                     )
 
-        group_key = (row.get("code_name"), row.get("ebn0_db"))
+        group_key = (row.get("channel"), row.get("code_name"), row.get("ebn0_db"))
         if _is_number(message_count):
             if group_key in group_message_count:
                 if group_message_count[group_key] != message_count:

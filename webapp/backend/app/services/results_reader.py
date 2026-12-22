@@ -9,6 +9,7 @@ from app.core.security import resolve_results_dir
 
 
 NON_METRIC_NUMERIC_COLUMNS = {
+    "channel",
     "n",
     "k",
     "code_rate",
@@ -56,7 +57,7 @@ PREFERRED_METRICS = [
 ]
 
 
-def convert_csv_value(value: str) -> Any:
+def convert_csv_value(value: str, column: str | None = None) -> Any:
     """Преобразует строковое значение CSV в bool/int/float/str/None.
 
     Используется как для чтения уже рассчитанных summary.csv, так и
@@ -66,6 +67,8 @@ def convert_csv_value(value: str) -> Any:
     stripped = value.strip()
     if stripped == "":
         return None
+    if column == "channel":
+        return stripped
     if stripped.lower() in {"true", "false"}:
         return stripped.lower() == "true"
     try:
@@ -80,11 +83,11 @@ def read_summary(results_dir: str) -> tuple[list[str], list[dict[str, Any]]]:
     if not path.is_file():
         raise FileNotFoundError("summary.csv не найден")
 
-    with path.open("r", encoding="utf-8", newline="") as handle:
+    with path.open("r", encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
         columns = list(reader.fieldnames or [])
         rows = [
-            {key: convert_csv_value(value) for key, value in row.items()}
+            {key: convert_csv_value(value, key) for key, value in row.items()}
             for row in reader
         ]
     return columns, rows
@@ -107,6 +110,7 @@ def result_schema(results_dir: str) -> dict[str, Any]:
         "numeric_metrics": numeric,
         "codes": sorted({str(row["code_name"]) for row in rows}),
         "decoders": sorted({str(row["decoder"]) for row in rows}),
+        "channels": sorted({row["channel"] for row in rows if row.get("channel")}),
         "ebn0_db_values": sorted({float(row["ebn0_db"]) for row in rows}),
         "row_count": len(rows),
     }

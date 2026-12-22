@@ -3,7 +3,9 @@ import type {
   Experiment,
   ExperimentPreview,
   McStatsResponse,
+  PlotSeries,
   ResearchConfig,
+  ResultSchema,
 } from "./types";
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
@@ -37,9 +39,9 @@ export const api = {
   deleteExperiment: (id: string) =>
     request<{ deleted: boolean }>(`/api/experiments/${id}`, { method: "DELETE" }),
   logs: (id: string) => request<{ lines: string[] }>(`/api/experiments/${id}/logs`),
-  resultSchema: (id: string) => request<{ columns: string[]; numeric_metrics: string[]; codes: string[]; decoders: string[] }>(`/api/experiments/${id}/results/schema`),
+  resultSchema: (id: string) => request<ResultSchema>(`/api/experiments/${id}/results/schema`),
   resultData: (id: string) => request<{ columns: string[]; rows: Record<string, unknown>[]; total: number }>(`/api/experiments/${id}/results/data?limit=5000`),
-  plot: (payload: unknown) => request<{ series: Array<{ name: string; x: number[]; y: number[] }> }>("/api/plots/preview", { method: "POST", body: JSON.stringify(payload) }),
+  plot: (payload: unknown, signal?: AbortSignal) => request<{ series: PlotSeries[] }>("/api/plots/preview", { method: "POST", body: JSON.stringify(payload), signal }),
   mcFiles: () => request<import("./types").McStatsFilesResponse>("/api/mc-stats"),
   mcSeries: (params: { file?: string; code?: string; codes?: string[]; channel?: string; metric?: string; decoders?: string[] }) => {
     const query = new URLSearchParams();

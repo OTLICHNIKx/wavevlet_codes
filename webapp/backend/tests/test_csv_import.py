@@ -297,6 +297,58 @@ def test_import_csv_api_endpoint(isolated_manager) -> None:
     schema_response = client.get(f"/api/experiments/{experiment_id}/results/schema")
     assert schema_response.status_code == 200
     assert schema_response.json()["codes"] == ["wavelet_16_8"]
+    assert schema_response.json()["channels"] == []
+
+    preview = client.post("/api/plots/preview", json={"experiment_ids": [experiment_id]})
+    assert preview.status_code == 200, preview.text
+    series = preview.json()["series"]
+    assert len(series) == 1
+    assert series[0]["channel"] is None
+    assert series[0]["name"] == "API import / wavelet_16_8 / syndrome / frame_error_rate"
+
+
+def test_plot_keeps_imported_channels_separate(isolated_manager) -> None:
+    from app.main import app
+
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=["channel", *REQUIRED_FIELDS])
+    writer.writeheader()
+    writer.writerows([
+        _valid_row(channel="rayleigh"),
+        _valid_row(
+            channel="sinusoidal", message_count=200, success_count=180, failure_count=20,
+            frame_errors=20, bit_errors=24, total_bits=1600, ber=0.015,
+        ),
+    ])
+    client = TestClient(app)
+    imported = client.post(
+        "/api/experiments/import/csv",
+        files={"file": ("combined.csv", buffer.getvalue().encode("utf-8-sig"), "text/csv")},
+        data={"name": "Combined"},
+    )
+    assert imported.status_code == 201, imported.text
+    experiment_id = imported.json()["id"]
+    schema = client.get(f"/api/experiments/{experiment_id}/results/schema")
+    assert schema.status_code == 200, schema.text
+    assert schema.json()["channels"] == ["rayleigh", "sinusoidal"]
+
+    payload = {"experiment_ids": [experiment_id], "metrics": ["ber"]}
+    all_channels = client.post("/api/plots/preview", json=payload)
+    assert all_channels.status_code == 200, all_channels.text
+    assert [(item["channel"], item["x"], item["y"]) for item in all_channels.json()["series"]] == [
+        ("rayleigh", [2.0], [0.01]),
+        ("sinusoidal", [2.0], [0.015]),
+    ]
+
+    payload["channel"] = "sinusoidal"
+    filtered = client.post("/api/plots/preview", json=payload)
+    assert filtered.status_code == 200, filtered.text
+    assert [item["channel"] for item in filtered.json()["series"]] == ["sinusoidal"]
+
+    exported = client.post("/api/plots/export", json={**payload, "format": "csv"})
+    assert exported.status_code == 200, exported.text
+    rows = list(csv.DictReader(io.StringIO(exported.text)))
+    assert [(row["channel"], row["value"]) for row in rows] == [("sinusoidal", "0.015")]
 
 
 def test_import_csv_api_endpoint_rejects_invalid_csv(isolated_manager) -> None:

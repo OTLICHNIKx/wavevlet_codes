@@ -138,6 +138,23 @@ export interface Experiment {
   log_available: boolean;
 }
 
+export interface ResultSchema {
+  columns: string[];
+  numeric_metrics: string[];
+  codes: string[];
+  decoders: string[];
+  channels: string[];
+}
+
+export interface PlotSeries {
+  name: string;
+  code: string;
+  decoder: string;
+  channel: string | null;
+  x: number[];
+  y: number[];
+}
+
 export interface CustomPreset {
   id: string;
   name: string;

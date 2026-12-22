@@ -45,6 +45,7 @@ class PlotPreviewRequest(BaseModel):
     experiment_ids: list[str] = Field(min_length=1)
     codes: list[str] = Field(default_factory=list)
     decoders: list[str] = Field(default_factory=list)
+    channel: str | None = None
     metrics: list[str] = Field(default_factory=lambda: ["frame_error_rate"])
     ebn0_min: float | None = None
     ebn0_max: float | None = None
